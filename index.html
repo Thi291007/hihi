@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Pronunciation Coach</title>
+    <style>
+        :root { --primary: #10a37f; --dark: #202123; --gray: #ececf1; }
+        body { font-family: system-ui, -apple-system, sans-serif; background-color: #f7f7f8; display: flex; justify-content: center; padding: 20px; }
+        .container { background: white; max-width: 650px; width: 100%; padding: 30px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        h2 { text-align: center; color: var(--dark); margin-top: 0; }
+        .setup-box { background: #fff3cd; padding: 15px; border-radius: 8px; margin-bottom: 20px; border-left: 4px solid #ffc107; font-size: 14px; }
+        input[type="text"] { width: calc(100% - 20px); padding: 10px; margin-top: 5px; border: 1px solid #ccc; border-radius: 6px; font-family: monospace; }
+        .sentence { background: var(--gray); padding: 20px; border-radius: 8px; font-size: 22px; font-weight: bold; text-align: center; margin-bottom: 20px; color: var(--dark); }
+        button { background: var(--primary); color: white; border: none; padding: 12px 20px; font-size: 16px; border-radius: 6px; cursor: pointer; width: 100%; font-weight: bold; transition: 0.2s; }
+        button:hover { opacity: 0.9; }
+        button.recording { background: #e74c3c; animation: blink 1s infinite; }
+        .result-box { margin-top: 20px; padding: 20px; border: 1px solid #ddd; border-radius: 8px; background: #fafafa; display: none; white-space: pre-wrap; line-height: 1.6; }
+        .loading { text-align: center; color: #666; font-style: italic; display: none; margin-top: 15px; }
+        @keyframes blink { 50% { opacity: 0.7; } }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Gemini English Coach 🇺🇸</h2>
+    
+    <div class="setup-box">
+        <b>Bắt buộc:</b> Nhập Google Gemini API Key của bạn vào đây (Miễn phí tại <a href="https://aistudio.google.com/app/apikey" target="_blank">Google AI Studio</a>):
+        <input type="text" id="apiKey" placeholder="AIzaSy...">
+    </div>
+
+    <div class="sentence" id="targetText">
+        Technology is changing the way we live and work.
+    </div>
+
+    <button id="recordBtn" onclick="toggleRecording()">🎤 Bấm để thu âm</button>
+    <div class="loading" id="loadingText">⏳ AI đang nghe và phân tích giọng của bạn, vui lòng đợi...</div>
+    
+    <div class="result-box" id="resultBox"></div>
+</div>
+
+<script>
+    let mediaRecorder;
+    let audioChunks = [];
+    let isRecording = false;
+    
+    const recordBtn = document.getElementById('recordBtn');
+    const resultBox = document.getElementById('resultBox');
+    const loadingText = document.getElementById('loadingText');
+    const targetText = document.getElementById('targetText').innerText;
+
+    async function toggleRecording() {
+        if (!isRecording) {
+            startRecording();
+        } else {
+            stopRecording();
+        }
+    }
+
+    async function startRecording() {
+        const apiKey = document.getElementById('apiKey').value.trim();
+        if (!apiKey) {
+            alert("Vui lòng nhập Gemini API Key trước!");
+            return;
+        }
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            mediaRecorder = new MediaRecorder(stream);
+            audioChunks = [];
+
+            mediaRecorder.ondataavailable = event => {
+                if (event.data.size > 0) audioChunks.push(event.data);
+            };
+
+            mediaRecorder.onstop = processAudio;
+            
+            mediaRecorder.start();
+            isRecording = true;
+            recordBtn.innerText = "🛑 Đang thu âm... Bấm để Dừng";
+            recordBtn.classList.add('recording');
+            resultBox.style.display = "none";
+        } catch (err) {
+            alert("Không thể truy cập Micro: " + err);
+        }
+    }
+
+    function stopRecording() {
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+            mediaRecorder.stop();
+            mediaRecorder.stream.getTracks().forEach(track => track.stop());
+        }
+        isRecording = false;
+        recordBtn.innerText = "🎤 Bấm để thu âm";
+        recordBtn.classList.remove('recording');
+        loadingText.style.display = "block";
+    }
+
+    async function processAudio() {
+        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+        
+        // Chuyển Audio thành chuỗi Base64 để gửi cho API
+        const reader = new FileReader();
+        reader.readAsDataURL(audioBlob);
+        reader.onloadend = async function() {
+            const base64Audio = reader.result.split(',')[1];
+            await sendToGemini(base64Audio, audioBlob.type);
+        };
+    }
+
+    async function sendToGemini(base64Data, mimeType) {
+        const apiKey = document.getElementById('apiKey').value.trim();
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+
+        // Câu lệnh (Prompt) yêu cầu AI chấm điểm
+        const promptText = `Bạn là một chuyên gia ngôn ngữ học người Mỹ. 
+        Hãy nghe đoạn âm thanh tôi vừa đọc câu: "${targetText}".
+        Hãy chấm điểm phát âm tiếng Anh - Mỹ của tôi theo thang điểm 100.
+        Trả lời bằng tiếng Việt. Cấu trúc câu trả lời:
+        1. Điểm số: [Điểm]/100
+        2. Nhận xét chung: ...
+        3. Các từ phát âm tốt: ...
+        4. Các từ cần cải thiện (nếu có, chỉ rõ lỗi sai): ...`;
+
+        const requestBody = {
+            contents: [{
+                parts: [
+                    { text: promptText },
+                    { inlineData: { mimeType: mimeType || "audio/webm", data: base64Data } }
+                ]
+            }]
+        };
+
+        try {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(requestBody)
+            });
+
+            const data = await response.json();
+            loadingText.style.display = "none";
+
+            if (data.error) {
+                resultBox.innerText = "Lỗi từ API: " + data.error.message;
+            } else {
+                const aiResponse = data.candidates[0].content.parts[0].text;
+                resultBox.innerText = aiResponse;
+            }
+            resultBox.style.display = "block";
+
+        } catch (error) {
+            loadingText.style.display = "none";
+            resultBox.innerText = "Có lỗi xảy ra khi kết nối với máy chủ.";
+            resultBox.style.display = "block";
+            console.error(error);
+        }
+    }
+</script>
+
+</body>
+</html>
